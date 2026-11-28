@@ -2491,8 +2491,9 @@ button.primary:hover { background:linear-gradient(115deg,#875bfd,#7245eb); }
 .lib-health.tone-ok:not(.dot-only) {background:var(--success-bg);color:var(--success-ink);border-color:var(--success-border);}
 .lib-health.tone-down {background:var(--error-bg);color:var(--error-ink);}
 .lib-health.tone-partial {background:var(--warning-bg);color:var(--warning-ink);border-color:var(--warning-border);}
-.lib-health.tone-updated:not(.dot-only) {background:var(--info-bg);color:var(--info-ink);border-color:var(--info-border);}
-.lib-health.tone-updated:not(.dot-only) .lib-health-dot {background:var(--info-ink);}
+.lib-health.tone-updated {background:var(--info-bg);color:var(--info-ink);border-color:var(--info-border);}
+.lib-health-change {margin-left:4px;}
+.lib-health-change[hidden] {display:none;}
 .lib-health-summary {margin:0 0 14px;padding:12px 16px;border-radius:10px;}
 .lib-health-summary.tone-down {background:var(--error-bg);color:var(--error-ink);}
 .lib-health-line {margin:0 0 14px;}
@@ -2516,3 +2517,14 @@ button.primary:hover { background:linear-gradient(115deg,#875bfd,#7245eb); }
 /* Settings page tabs */
 .settings-page-tabs {margin:0 0 18px;}
 .panel[data-settings-tab][hidden] {display:none;}
+
+/* Simkl Auth V1 (legacy) */
+.simkl-v1 {display:grid;gap:10px;margin-top:6px;padding:14px;border:1px dashed var(--border-strong);border-radius:10px;}
+.simkl-v1-warning {padding:12px 14px;border-radius:10px;background:var(--warning-bg);color:var(--warning-ink);border:1px solid var(--warning-border);}
+.simkl-v1-warning p {margin:6px 0 0;}
+.simkl-v1 input:disabled {opacity:.55;}
+.notice-banner {display:flex;gap:12px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;margin:0 0 18px;padding:14px 16px;border-radius:12px;background:var(--warning-bg);color:var(--warning-ink);border:1px solid var(--warning-border);}
+.notice-banner p {margin:4px 0 0;}
+.notice-banner .notice-actions {display:flex;align-items:center;gap:14px;flex-wrap:wrap;}
+.notice-banner .notice-dismiss {display:inline-flex;align-items:center;gap:6px;font-size:12px;opacity:.8;cursor:pointer;}
+.simkl-v1-badge {display:inline-block;margin:4px 0 8px;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:600;background:var(--warning-bg);color:var(--warning-ink);border:1px solid var(--warning-border);}

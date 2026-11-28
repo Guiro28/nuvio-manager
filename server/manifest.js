@@ -92,5 +92,13 @@ export async function readManifestInfo(manifestUrl, options = {}) {
   };
 }
 
+// Refuses local / private-network addresses (used for addresses typed by
+// non-admin users, which the server then calls).
+export async function assertPublicUrl(value, { lookupImpl = lookup } = {}) {
+  const url = remoteUrl(value);
+  assert(url, "Adresse invalide", 400);
+  await assertPublicHost(url, lookupImpl);
+}
+
 // The configuration page of an addon, as Stremio builds it.
 export const configureUrl = (manifestUrl) => String(manifestUrl).replace(/\/manifest\.json(?=$|\?)/i, "/configure");

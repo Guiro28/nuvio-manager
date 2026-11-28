@@ -137,3 +137,15 @@ export async function enrichActivity(
     })),
   };
 }
+
+// IMDb id of a TV show from its TMDB id (cached a month; null when TMDB has none).
+export async function tvImdbId(tmdbId, key, cache, fetchImpl = fetch) {
+  const cacheKey = `tv-imdb:${Number(tmdbId)}`;
+  const cached = cache.entries?.[cacheKey];
+  if (cached?.expiresAt > Date.now()) return cached.value;
+  const data = await request(`/tv/${Number(tmdbId)}/external_ids`, key, fetchImpl);
+  const value = /^tt\d+$/.test(data?.imdb_id || "") ? data.imdb_id : null;
+  cache.entries ??= {};
+  cache.entries[cacheKey] = { expiresAt: Date.now() + MONTH, value };
+  return value;
+}

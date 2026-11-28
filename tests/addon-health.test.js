@@ -116,3 +116,19 @@ test("a check asked from the UI reports failures without waiting for confirmatio
   assert.equal(health.snapshot().items.a.status, "down");
   health.stop();
 });
+
+test("opening an addon's details marks its recent update as seen", async () => {
+  const library = [{ id: "a", name: "A", url: "https://a.example/manifest.json" }];
+  let answer = ok("1.0.0");
+  const { health } = setup({ library, answers: { [library[0].url]: { direct: () => answer } } });
+  await health.checkAll();
+  answer = ok("1.1.0");
+  await health.checkAll();
+  const before = health.snapshot().items.a;
+  assert.ok(before.versionChangedAt > 0);
+  assert.equal(before.changeSeenAt, 0);
+  assert.equal(health.acknowledge("a"), true);
+  assert.ok(health.snapshot().items.a.changeSeenAt >= before.versionChangedAt);
+  assert.equal(health.acknowledge("missing"), false);
+  health.stop();
+});

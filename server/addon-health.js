@@ -206,8 +206,18 @@ export function createAddonHealth({
     previousVersion: record.previousVersion || "",
     versionChangedAt: record.versionChangedAt || 0,
     contentChangedAt: record.contentChangedAt || 0,
+    changeSeenAt: record.changeSeenAt || 0,
     availability: availability(record),
   });
+
+  // The admin opened the addon's details: its "updated" label can go.
+  function acknowledge(id) {
+    const record = records.get(id);
+    if (!record) return false;
+    record.changeSeenAt = now();
+    save();
+    return true;
+  }
 
   function snapshot() {
     const items = {};
@@ -244,5 +254,5 @@ export function createAddonHealth({
     retries.clear();
   }
 
-  return { checkAll, check, snapshot, start, reschedule, stop };
+  return { checkAll, check, acknowledge, snapshot, start, reschedule, stop };
 }

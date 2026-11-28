@@ -332,6 +332,28 @@ function setupLangSelect() {
   document.addEventListener("pointerdown", langOutsideHandler);
 }
 const NUVIO_PAGES = ["profiles", "statistics", "proxy"];
+// Admin notice while the instance still relies on Simkl Auth V1: shown above
+// every page until Auth V2 takes over or the admin ticks "do not show again".
+let settingsTabRequest = "";
+function renderNotices() {
+  const box = $("#notices");
+  if (!box) return;
+  const notice = state.notices?.simklV1;
+  if (!notice) return void (box.innerHTML = "");
+  const text = notice.profiles
+    ? t("L’Auth V1 de Simkl cessera de fonctionner vers avril 2027. {n} profil(s) l’utilisent encore : configure une application Auth V2 dans Paramètres › Services, puis ré-associe Simkl sur ces profils.", { n: notice.profiles })
+    : t("L’Auth V1 de Simkl cessera de fonctionner vers avril 2027. Configure une application Auth V2 dans Paramètres › Services pour les prochaines associations.");
+  box.innerHTML = `<div class="notice-banner" role="status"><div><strong>⚠ ${esc(t("Simkl passe à l’Auth V2"))}</strong><p>${esc(text)}</p></div><div class="notice-actions"><button type="button" id="notice-simkl-open">${esc(t("Ouvrir les paramètres"))}</button><label class="notice-dismiss"><input type="checkbox" id="notice-simkl-dismiss">${esc(t("Ne plus afficher ce message"))}</label></div></div>`;
+  $("#notice-simkl-open").onclick = () => run(async () => {
+    page = "settings";
+    settingsTabRequest = "services";
+    await render();
+  });
+  $("#notice-simkl-dismiss").onchange = () => run(async () => {
+    await api("notices/dismiss", { id: "simkl-v1" });
+    box.innerHTML = "";
+  });
+}
 async function render() {
   await refreshState();
   applyChrome();
@@ -355,7 +377,9 @@ async function render() {
   if (page === "copy") await renderCopy();
   if (page === "proxy") await renderProxy();
   if (page === "backups") renderBackups();
-  if (page === "settings") await renderPanelSettings($("#content"), {api,run,toast,onSaved:render});
+  if (page === "settings") await renderPanelSettings($("#content"), { api, run, toast, onSaved: render, tab: settingsTabRequest });
+  settingsTabRequest = "";
+  renderNotices();
 }
 const $$ = (s) => [...document.querySelectorAll(s)];
 const fmtBytes = (n) => {
@@ -1402,10 +1426,10 @@ function removeLibraryAddon(addon, users) {
   };
 }
 // Addon health (server/addon-health.js). On the card: a short label — online,
-// down, reachable by one path only, recently updated (a dot alone until the
-// first check). The window details each path, the
-// availability, the version and the profiles concerned.
-const HEALTH_RECENT_MS = 7 * 864e5;
+// down, reachable by one path only (a dot alone until the first check) — plus a
+// small "updated" label for 24 h, gone as soon as the details are opened. The
+// window details each path, the availability, the version and the profiles.
+const HEALTH_RECENT_MS = 864e5;
 const HEALTH_PATHS = { direct: "Depuis le serveur", warp: "Via le proxy externe" };
 const shortDuration = (ms) => {
   const minutes = Math.max(1, Math.round(ms / 6e4));
@@ -1431,16 +1455,20 @@ function healthState(h) {
       title: healthError(firstError),
     };
   const ms = Object.values(h.paths || {}).find((p) => p.ok)?.ms;
-  const title = t("En ligne · {ms} ms · vérifié {ago}", { ms: ms ?? "?", ago: timeAgo(h.checkedAt) });
-  if (h.versionChangedAt && Date.now() - h.versionChangedAt < HEALTH_RECENT_MS)
-    return { tone: "updated", text: h.version ? t("Mis à jour · v{version}", { version: h.version }) : t("Mis à jour"), title };
-  if (h.contentChangedAt && Date.now() - h.contentChangedAt < HEALTH_RECENT_MS)
-    return { tone: "updated", text: t("Manifest modifié"), title };
-  return { tone: "ok", text: t("En ligne"), title };
+  return { tone: "ok", text: t("En ligne"), title: t("En ligne · {ms} ms · vérifié {ago}", { ms: ms ?? "?", ago: timeAgo(h.checkedAt) }) };
+}
+// Recent update not yet seen in the details window: { text } or null.
+function healthChange(h) {
+  if (!h) return null;
+  const fresh = (at) => at && Date.now() - at < HEALTH_RECENT_MS && at > (h.changeSeenAt || 0);
+  if (fresh(h.versionChangedAt)) return { text: h.version ? t("Mis à jour · v{version}", { version: h.version }) : t("Mis à jour") };
+  if (fresh(h.contentChangedAt)) return { text: t("Manifest modifié") };
+  return null;
 }
 function healthChip(addon, h) {
   const look = healthState(h);
-  return `<button type="button" class="lib-health tone-${look.tone}${look.text ? "" : " dot-only"}" data-health="${esc(addon.id)}" title="${esc(look.title || look.text)}" aria-label="${esc(t("État de l’addon"))}"><span class="lib-health-dot"></span>${look.text ? `<span>${esc(look.text)}</span>` : ""}</button>`;
+  const change = healthChange(h);
+  return `<button type="button" class="lib-health tone-${look.tone}${look.text ? "" : " dot-only"}" data-health="${esc(addon.id)}" title="${esc(look.title || look.text)}" aria-label="${esc(t("État de l’addon"))}"><span class="lib-health-dot"></span>${look.text ? `<span>${esc(look.text)}</span>` : ""}</button>${change ? `<button type="button" class="lib-health tone-updated lib-health-change" data-health="${esc(addon.id)}">${esc(change.text)}</button>` : ""}`;
 }
 function healthSummary(health) {
   if (!health) return "";
@@ -1457,13 +1485,13 @@ function healthDialog(addon, h, users) {
   if (!addon) return;
   const look = healthState(h);
   const MODE_NAMES = { none: t("Sans proxy"), direct: t("Proxy interne"), warp: t("Proxy externe") };
-  const statusText = {
-    unknown: t("Pas encore vérifié"),
-    ok: t("En ligne"),
-    updated: t("En ligne"),
-    partial: look.text,
-    down: look.text,
-  }[look.tone];
+  const statusText = { unknown: t("Pas encore vérifié"), ok: t("En ligne"), partial: look.text, down: look.text }[look.tone];
+  // Opening the details counts as having seen a recent update.
+  if (healthChange(h)) {
+    h.changeSeenAt = Date.now();
+    for (const chip of $$(`.lib-health-change[data-health="${CSS.escape(addon.id)}"]`)) chip.hidden = true;
+    api("library/health/seen", { id: addon.id }).catch(() => {});
+  }
   const paths = Object.entries(h?.paths || {})
     .map(([mode, p]) => `<div class="lib-health-path"><span>${esc(t(HEALTH_PATHS[mode] || mode))}</span><span class="${p.ok ? "path-ok" : "path-error"}">${p.ok ? `✓ ${esc(t("Répond en {ms} ms", { ms: p.ms }))}` : `✕ ${esc(healthError(p.error))}`}</span></div>`)
     .join("");

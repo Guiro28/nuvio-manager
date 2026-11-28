@@ -25,7 +25,7 @@ export function summarizeStatistics(profiles, days = 30, now = Date.now()) {
         0,
       );
     const externalMinutes = events
-      .filter((event) => event.source === "trakt" || event.source === "simkl")
+      .filter((event) => event.source === "trakt" || event.source === "simkl" || event.source === "scrob")
       .reduce((sum, event) => {
         const reported = Number(event.durationMinutes);
         const estimated = event.kind === "movie" ? 100 : 45;

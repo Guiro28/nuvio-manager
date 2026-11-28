@@ -1,7 +1,7 @@
 import { hashPassword, verifyPassword } from "./panel-auth.js";
 import { log } from "./logger.js";
 import { activity } from "./activity.js";
-import { enrichActivity } from "./tmdb.js";
+import { enrichActivity, tvImdbId } from "./tmdb.js";
 import { collectNuvioStatistics, summarizeStatistics } from "./statistics.js";
 import { createHistoryStore } from "./history-store.js";
 import { createAddonHealth } from "./addon-health.js";
@@ -13,15 +13,23 @@ import {
 import { createNowPlaying } from "./now-playing.js";
 import { RESTORE_PARTS, expiredBackups, profileSlice, profilesInSnapshot } from "./backups.js";
 import { getXperienceAvatars } from "./xperience.js";
-import { readManifestInfo, readManifestLogo } from "./manifest.js";
+import { readManifestInfo, readManifestLogo, assertPublicUrl } from "./manifest.js";
 import { createIntegratedProxy, normalizeProxyUrl, proxySummary, normalizeManifestUrl, RELAY_SEGMENT } from "./integrated-proxy.js";
 import {
   startTrakt,
   pollTrakt,
   startSimkl,
   pollSimkl,
+  startSimklV2,
+  pollSimklV2,
+  checkSimklV2App,
+  revokeSimkl,
+  isSimklV2,
   traktHistory,
   simklHistory,
+  normalizeScrobUrl,
+  checkScrob,
+  scrobHistory,
 } from "./trackers.js";
 import http from "node:http";
 import { isIP } from "node:net";
@@ -364,6 +372,36 @@ const requestLang = (req) => {
   return TMDB_LOCALES[code] ? code : "fr";
 };
 const trackerConfig = (service) => panel.trackerApps?.[service] || {};
+const TRACKERS = ["trakt", "simkl", "scrob"];
+// Scrob episodes only carry the show's TMDB id: map it to IMDb (the id the
+// other sources use) with the TMDB key when there is one.
+const scrobShowImdb = async (tmdbId) => {
+  if (!panel.tmdbKey) return null;
+  const value = await tvImdbId(tmdbId, panel.tmdbKey, tmdbCache);
+  db.write("tmdb-cache", tmdbCache);
+  return value;
+};
+// Simkl applications: `simkl` is the legacy Auth V1 app (only kept on instances
+// already set up with it), `simklV2` the Auth V2 app every new setup must use.
+const simklApp = (version) => ({ ...(panel.trackerApps?.[version === 2 ? "simklV2" : "simkl"] || {}), appVersion: APP_VERSION.version });
+const simklAppFor = (connection) => simklApp(isSimklV2(connection) ? 2 : 1);
+// A Trakt/Simkl link changed: refresh that profile's history mirror now (not at
+// the next periodic sync), then drop the statistics computed without it.
+const refreshTrackedProfile = (ref) =>
+  historyStore
+    .syncProfile(ref)
+    .then(() => statisticsCache.clear())
+    .catch((error) => log.warn("tracker", "profil non resynchronisé", { ref, error: error.message }));
+const simklV1Connections = () =>
+  Object.entries(panel.connections || {}).filter(([, rows]) => rows?.simkl && !isSimklV2(rows.simkl)).map(([ref]) => ref);
+// Banner shown to admins while the instance still relies on Simkl Auth V1.
+function simklV1Notice() {
+  if (panel.notices?.simklV1Dismissed) return null;
+  const profiles = simklV1Connections().length;
+  const legacyApp = Boolean(panel.trackerApps?.simkl?.clientId);
+  const v2 = Boolean(panel.trackerApps?.simklV2?.clientId);
+  return profiles || (legacyApp && !v2) ? { profiles, legacyApp, v2 } : null;
+}
 const savePanel = () => db.write("panel-settings", panel);
 // External proxies saved in the settings (encrypted with them). The one in use
 // is panel.proxyUrl: every addon in "Proxy externe" mode goes through it.
@@ -624,7 +662,7 @@ async function externalHistory(accountId, profileId) {
   const ref = connectionRef(accountId, profileId),
     connections = panel.connections?.[ref] || {},
     output = [];
-  for (const service of ["trakt", "simkl"]) {
+  for (const service of TRACKERS) {
     const connection = connections[service];
     if (!connection) continue;
     const cacheKey = `${ref}:${service}`,
@@ -634,9 +672,14 @@ async function externalHistory(accountId, profileId) {
       continue;
     }
     try {
+      if (connection.needsReauth) continue; // dead token: no retry until re-associated
+      // An address typed by a non-admin is re-checked at each read (DNS can change).
+      if (service === "scrob" && connection.publicOnly) await assertPublicUrl(connection.url);
       const result = service === "trakt"
         ? await traktHistory(connection, trackerConfig(service))
-        : await simklHistory(connection, trackerConfig(service));
+        : service === "simkl"
+          ? await simklHistory(connection, simklAppFor(connection))
+          : await scrobHistory(connection, { showImdb: scrobShowImdb });
       connections[service] = { ...result.connection, lastSync: Date.now(), lastError: "" };
       trackerCache.entries ??= {};
       trackerCache.entries[cacheKey] = {
@@ -648,6 +691,13 @@ async function externalHistory(accountId, profileId) {
       output.push(...result.events);
     } catch (error) {
       connection.lastError = error.message;
+      const refused = error.status === 401 && ((service === "simkl" && isSimklV2(connection)) || service === "scrob");
+      if (refused && !connection.needsReauth) {
+        connection.needsReauth = true;
+        const label = historyStore.profileLabel(ref);
+        const provider = service === "scrob" ? "Scrob" : "Simkl";
+        alert("reconnect", reconnectEmbed({ account: `${label?.profileName || ref} (${label?.accountName || "Nuvio"})`, provider, error: error.message }, { origin: safeOrigin() }), `${provider} à ré-associer`);
+      }
       savePanel();
     }
   }
@@ -1124,6 +1174,7 @@ function relayWatch({ ok, token, grant, reason }) {
 // reconnect has its own alert), then new devices on the Nuvio accounts.
 let syncFailing = new Set();
 async function syncWatch({ failures }) {
+  statisticsCache.clear();
   const fresh = failures.filter((f) => !syncFailing.has(f.key) && !state.accounts.find((a) => a.id === f.accountId)?.authFailedAt);
   syncFailing = new Set(failures.map((f) => f.key));
   if (fresh.length) alert("sync", syncEmbed(fresh, { origin: safeOrigin() }), "synchronisation en échec");
@@ -1567,7 +1618,7 @@ const server = http.createServer(async (req, res) => {
         "/api/overview", "/api/metrics/history",
         "/api/pair/start", "/api/pair/poll",
         "/api/accounts/rename", "/api/accounts/remove", "/api/accounts/connect",
-        "/api/library/save", "/api/library/refresh-logos", "/api/library/remove", "/api/library/reconfigure", "/api/library/usage", "/api/library/health", "/api/library/health/check", "/api/library/assign-many", "/api/library/set-modes",
+        "/api/library/save", "/api/library/refresh-logos", "/api/library/remove", "/api/library/reconfigure", "/api/library/usage", "/api/library/health", "/api/library/health/check", "/api/library/health/seen", "/api/library/assign-many", "/api/library/set-modes",
         "/api/backup/create", "/api/backup/delete", "/api/backup/restore", "/api/backup/restore-profile",
         "/api/backup/restore-file", "/api/backup/download",
       ]);
@@ -1618,8 +1669,13 @@ const server = http.createServer(async (req, res) => {
               clientId: panel.trackerApps?.trakt?.clientId || "",
             },
             simkl: {
-              configured: Boolean(panel.trackerApps?.simkl?.clientId),
-              clientId: panel.trackerApps?.simkl?.clientId || "",
+              configured: Boolean(panel.trackerApps?.simklV2?.clientId),
+              clientId: panel.trackerApps?.simklV2?.clientId || "",
+              legacy: {
+                configured: Boolean(panel.trackerApps?.simkl?.clientId),
+                clientId: panel.trackerApps?.simkl?.clientId || "",
+                profiles: simklV1Connections().length,
+              },
             },
           },
           history: {
@@ -1815,14 +1871,23 @@ const server = http.createServer(async (req, res) => {
       }
       if (route === "/api/settings/trackers") {
         assert(req.method === "POST", "Méthode non autorisée", 405);
-        for (const value of [b.traktClientId, b.traktClientSecret, b.simklClientId])
+        for (const value of [b.traktClientId, b.traktClientSecret, b.simklClientId, b.simklV1ClientId ?? ""])
           assert(typeof value === "string" && value.length <= 4096, "Identifiant d’application invalide");
+        const simklV2 = b.simklClientId.trim();
+        if (simklV2 && simklV2 !== panel.trackerApps?.simklV2?.clientId)
+          await checkSimklV2App({ clientId: simklV2, appVersion: APP_VERSION.version });
+        // Auth V1 accepts no new setup: its Client ID can only be kept, changed
+        // or removed on an instance that already has one.
+        const legacy = panel.trackerApps?.simkl?.clientId || "";
+        const simklV1 = typeof b.simklV1ClientId === "string" ? b.simklV1ClientId.trim() : legacy;
+        assert(!simklV1 || legacy, "Simkl Auth V1 n’accepte plus de nouvelle configuration : utilise une application Auth V2.", 400);
         panel.trackerApps = {
           trakt: {
             clientId: b.traktClientId.trim(),
             clientSecret: b.traktClientSecret.trim() || panel.trackerApps?.trakt?.clientSecret || "",
           },
-          simkl: { clientId: b.simklClientId.trim() },
+          simkl: { clientId: simklV1 },
+          simklV2: { clientId: simklV2 },
         };
         trackerCache.entries = {};
         db.write("tracker-cache", trackerCache);
@@ -1850,7 +1915,16 @@ const server = http.createServer(async (req, res) => {
           library: isAdmin ? state.library : [],
           backups: isAdmin ? state.backups : [],
           backend,
+          notices: isAdmin ? { simklV1: simklV1Notice() } : {},
         });
+      if (route === "/api/notices/dismiss") {
+        assert(req.method === "POST", "Méthode non autorisée", 405);
+        assert(isAdmin, "Accès réservé à l’administrateur", 403);
+        assert(b.id === "simkl-v1", "Message inconnu", 400);
+        panel.notices = { ...(panel.notices || {}), simklV1Dismissed: true };
+        savePanel();
+        return json(res, { ok: true });
+      }
       if (route === "/api/logout") {
         sessions.delete(sid);
         saveSessions();
@@ -2365,14 +2439,22 @@ const server = http.createServer(async (req, res) => {
         return json(res, {
           configured: {
             trakt: Boolean(trackerConfig("trakt").clientId && trackerConfig("trakt").clientSecret),
-            simkl: Boolean(trackerConfig("simkl").clientId),
+            simkl: Boolean(simklApp(2).clientId || simklApp(1).clientId),
+            scrob: true,
           },
-          connections: Object.fromEntries(["trakt", "simkl"].map((service) => [service, rows[service] ? {
+          simklV2Configured: Boolean(simklApp(2).clientId),
+          connections: Object.fromEntries(TRACKERS.map((service) => [service, rows[service] ? {
             connected: true,
             connectedAt: rows[service].connectedAt,
             lastSync: rows[service].lastSync || null,
             lastError: rows[service].lastError || "",
+            ...(service === "simkl" ? { version: isSimklV2(rows.simkl) ? 2 : 1, needsReauth: Boolean(rows.simkl.needsReauth) } : {}),
+            ...(service === "scrob" ? { url: rows.scrob.url, needsReauth: Boolean(rows.scrob.needsReauth) } : {}),
           } : { connected: false }])),
+          // Scrob address already used on another profile (prefill), within reach.
+          scrobUrl: Object.entries(panel.connections || {})
+            .filter(([key, value]) => value?.scrob?.url && (isAdmin || key.startsWith(`${viewer.account}:`)))
+            .map(([, value]) => value.scrob.url)[0] || "",
           statsNuvioDisabled: Boolean(panel.statsNuvioDisabled?.[connectionRef(selectedAccount, selectedProfile)]),
         });
       }
@@ -2391,9 +2473,13 @@ const server = http.createServer(async (req, res) => {
         assert(req.method === "POST", "Méthode non autorisée", 405);
         assert(["trakt", "simkl"].includes(b.service), "Service invalide");
         await assertProfile(b.accountId, Number(b.profileId));
+        // Simkl: Auth V2 whenever it is configured; Auth V1 only on an instance
+        // that still has nothing else.
         const pairing = b.service === "trakt"
           ? await startTrakt(trackerConfig("trakt"))
-          : await startSimkl(trackerConfig("simkl"));
+          : simklApp(2).clientId
+            ? await startSimklV2(simklApp(2))
+            : await startSimkl(simklApp(1));
         const id = crypto.randomUUID();
         trackerPairings.set(id, {
           ...pairing,
@@ -2419,7 +2505,9 @@ const server = http.createServer(async (req, res) => {
         try {
           const result = pairing.service === "trakt"
             ? await pollTrakt(pairing, trackerConfig("trakt"))
-            : await pollSimkl(pairing, trackerConfig("simkl"));
+            : pairing.version === 2
+              ? await pollSimklV2(pairing, simklApp(2))
+              : await pollSimkl(pairing, simklApp(1));
           if (result.status !== "connected") {
             if (result.interval) pairing.interval = result.interval;
             return json(res, { status: "pending", interval: pairing.interval });
@@ -2427,26 +2515,61 @@ const server = http.createServer(async (req, res) => {
           panel.connections ??= {};
           const ref = connectionRef(pairing.accountId, pairing.profileId);
           panel.connections[ref] ??= {};
+          const replaced = panel.connections[ref][pairing.service];
           panel.connections[ref][pairing.service] = result.connection;
           savePanel();
+          delete trackerCache.entries?.[`${ref}:${pairing.service}`];
+          // A re-association (e.g. V1 → V2) ends the previous V2 grant.
+          if (pairing.service === "simkl" && replaced && isSimklV2(replaced)) revokeSimkl(replaced, simklApp(2)).catch(() => {});
           trackerPairings.delete(b.id);
           statisticsCache.clear();
+          refreshTrackedProfile(ref);
           log.info("tracker", "service connecté", { service: pairing.service, ref });
           return json(res, { status: "connected", service: pairing.service });
         } finally {
           pairing.busy = false;
         }
       }
+      if (route === "/api/connections/scrob") {
+        // Scrob has no sign-in flow: the profile gives its server address and
+        // the API key of its Scrob user, checked before saving. Non-admins may
+        // only use public addresses (the manager's server makes the calls).
+        assert(req.method === "POST", "Méthode non autorisée", 405);
+        await assertProfile(b.accountId, Number(b.profileId));
+        assert(typeof b.apiKey === "string" && b.apiKey.trim() && b.apiKey.length <= 512, "Clé d’API Scrob requise", 400);
+        const connection = { url: normalizeScrobUrl(b.url), apiKey: b.apiKey.trim() };
+        if (!isAdmin) {
+          try {
+            await assertPublicUrl(connection.url);
+          } catch {
+            assert(false, "Seul un administrateur peut utiliser une adresse Scrob locale ou privée.", 403);
+          }
+        }
+        const { plays } = await checkScrob(connection);
+        const ref = connectionRef(b.accountId, Number(b.profileId));
+        panel.connections ??= {};
+        panel.connections[ref] ??= {};
+        panel.connections[ref].scrob = { ...connection, publicOnly: !isAdmin, connectedAt: Date.now() };
+        savePanel();
+        delete trackerCache.entries?.[`${ref}:scrob`];
+        statisticsCache.clear();
+        refreshTrackedProfile(ref);
+        log.info("tracker", "service connecté", { service: "scrob", ref, plays });
+        return json(res, { status: "connected", service: "scrob", plays });
+      }
       if (route === "/api/connections/disconnect") {
         assert(req.method === "POST", "Méthode non autorisée", 405);
-        assert(["trakt", "simkl"].includes(b.service), "Service invalide");
+        assert(TRACKERS.includes(b.service), "Service invalide");
         await assertProfile(b.accountId, Number(b.profileId));
         const ref = connectionRef(b.accountId, Number(b.profileId));
+        const removed = panel.connections?.[ref]?.[b.service];
+        if (b.service === "simkl" && removed && isSimklV2(removed)) await revokeSimkl(removed, simklApp(2));
         if (panel.connections?.[ref]) delete panel.connections[ref][b.service];
         delete trackerCache.entries?.[`${ref}:${b.service}`];
         savePanel();
         db.write("tracker-cache", trackerCache);
         statisticsCache.clear();
+        refreshTrackedProfile(ref);
         return json(res, { ok: true });
       }
       if (route === "/api/profile") {
@@ -2728,6 +2851,10 @@ const server = http.createServer(async (req, res) => {
       if (route === "/api/library/health") {
         assert(req.method === "GET", "Méthode non autorisée", 405);
         return json(res, addonHealth.snapshot());
+      }
+      if (route === "/api/library/health/seen") {
+        assert(req.method === "POST", "Méthode non autorisée", 405);
+        return json(res, { ok: addonHealth.acknowledge(String(b.id || "")) });
       }
       if (route === "/api/library/health/check") {
         // One addon (id) or the whole library, now.
@@ -3190,6 +3317,7 @@ const server = http.createServer(async (req, res) => {
       "/settings-catalog.json": "settings-catalog.json",
       "/trakt.png": "trakt.png",
       "/simkl.webp": "simkl.webp",
+      "/scrob.png": "scrob.png",
       "/assets/nuvio-manager-logo.png": "assets/nuvio-manager-logo.png",
       "/assets/nuvio_login.webp": "assets/nuvio_login.webp",
       "/assets/nuvio_logo.png": "assets/nuvio_logo.png",

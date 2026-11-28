@@ -5,7 +5,8 @@ const esc = (value) =>
     /[&<>"']/g,
     (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char],
   );
-const labels = { trakt: "Trakt", simkl: "Simkl" };
+const labels = { trakt: "Trakt", simkl: "Simkl", scrob: "Scrob" };
+const LOGOS = { trakt: "/trakt.png", simkl: "/simkl.webp", scrob: "/scrob.png" };
 const formatDate = (value) => value ? new Date(value).toLocaleString() : t("Jamais");
 // Inline Tuvora brand mark (amber play square), matching the account chooser.
 const TUVORA_LOGO = `<svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="48" y="48" width="416" height="416" rx="52" fill="#f0b429"/><path fill="#141414" d="M204 164c-15 0-27 12-27 27v130c0 21 23 34 41 23l108-65c17-10 17-34 0-44l-108-65c-4-2-9-6-14-6z"/></svg>`;
@@ -14,7 +15,7 @@ export async function renderConnections(container, context) {
   const { api, accountId, profileId, openDialog, run, toast, onConnected, provider } = context;
   const isTuvora = provider === "tuvora";
   const brand = isTuvora ? "Tuvora" : "Nuvio";
-  const services = isTuvora ? ["simkl"] : ["trakt", "simkl"];
+  const services = isTuvora ? ["simkl", "scrob"] : ["trakt", "simkl", "scrob"];
   const data = await api(`connections?${new URLSearchParams({ accountId, profileId })}`);
   container.innerHTML = `<h2>${esc(t("Sources de suivi"))}</h2><p class="muted">${esc(t("Associez un compte de suivi à ce profil. Les statistiques combinent ensuite les historiques sans modifier les données d’origine."))}</p><div class="connection-grid">${services.map((service) => card(service, data)).join("")}${historySourceCard(data, brand, isTuvora)}</div><p class="footer-note">${esc(t("Les connexions sont propres à ce profil. Les jetons d’accès restent chiffrés sur le serveur."))}</p>`;
   const nuvioToggle = container.querySelector("#stats-nuvio-toggle");
@@ -42,11 +43,40 @@ export async function renderConnections(container, context) {
       });
     };
   });
+  // Scrob: no sign-in flow, the server address and the user's API key.
+  function connectScrob() {
+    openDialog(`<h2>${esc(t("Associer Scrob"))}</h2>
+      <p class="muted">${esc(t("Indique l’adresse de ton serveur Scrob et la clé d’API de ton utilisateur (dans Scrob : Connections › API Key). Le manager lit seulement l’historique, il n’écrit jamais dans Scrob."))}</p>
+      <form id="scrob-form" class="form">
+        <label>${esc(t("Adresse du serveur Scrob"))}<input name="url" required autocomplete="off" spellcheck="false" placeholder="https://scrob.mondomaine.fr" value="${esc(data.scrobUrl || "")}"></label>
+        <label>${esc(t("Clé d’API"))}<input name="apiKey" type="password" required autocomplete="off" spellcheck="false"></label>
+        <p id="scrob-error" class="error" hidden></p>
+      </form>
+      <div class="dialog-actions"><button type="button" data-close>${esc(t("Annuler"))}</button><button type="submit" form="scrob-form" class="primary" id="scrob-save">${esc(t("Associer"))}</button></div>`);
+    document.querySelector("#scrob-form").onsubmit = async (event) => {
+      event.preventDefault();
+      const values = Object.fromEntries(new FormData(event.target));
+      const button = document.querySelector("#scrob-save"), error = document.querySelector("#scrob-error");
+      button.disabled = true;
+      error.hidden = true;
+      try {
+        const result = await api("connections/scrob", { accountId, profileId, url: values.url, apiKey: values.apiKey });
+        document.querySelector("#dialog").close();
+        toast(t("Scrob est associé au profil ({n} lectures).", { n: result.plays }));
+        await onConnected();
+      } catch (failure) {
+        error.textContent = failure.message;
+        error.hidden = false;
+        button.disabled = false;
+      }
+    };
+  }
   async function connect(service) {
+    if (service === "scrob") return connectScrob();
     const pairing = await api("connections/start", { accountId, profileId, service });
     const url = new URL(pairing.verificationUrl);
     if (!['https:', 'http:'].includes(url.protocol)) throw Error(t("Adresse d’autorisation invalide"));
-    const serviceLogo = service === "trakt" ? "/trakt.png" : "/simkl.webp";
+    const serviceLogo = LOGOS[service];
     openDialog(`<div class="nuvio-pair tracker-pair tracker-pair-${service}">
       <button class="nuvio-pair-close" type="button" data-close aria-label="${esc(t("Fermer"))}">×</button>
       <img class="nuvio-pair-logo tracker-pair-logo" src="${serviceLogo}" alt="${labels[service]}">
@@ -120,13 +150,26 @@ function historySourceCard(data, brand, isTuvora) {
     ? `<span class="connection-logo connection-logo-svg">${TUVORA_LOGO}</span>`
     : `<img class="connection-logo" src="/assets/nuvio_logo.png" alt="Logo Nuvio">`;
   const description = isTuvora
-    ? t("Par défaut, l’historique de lecture Tuvora alimente les statistiques avec Simkl. Désactive-le pour ne compter que Simkl sur ce profil.")
-    : t("Par défaut, l’historique de lecture Nuvio alimente les statistiques avec Trakt et Simkl. Désactive-le pour ne compter que Trakt et Simkl sur ce profil.");
+    ? t("Par défaut, l’historique de lecture Tuvora alimente les statistiques avec Simkl et Scrob. Désactive-le pour ne compter que ces sources sur ce profil, par exemple si Scrob importe déjà l’historique Tuvora (sinon les lectures sont comptées deux fois).")
+    : t("Par défaut, l’historique de lecture Nuvio alimente les statistiques avec Trakt, Simkl et Scrob. Désactive-le pour ne compter que ces sources sur ce profil, par exemple si Scrob importe déjà l’historique Nuvio (sinon les lectures sont comptées deux fois).");
   return `<article class="panel connection-card stats-source-card">${logo}<div><h3>${esc(t("Historique {name}", { name: brand }))}</h3><p class="muted">${esc(description)}</p><label class="stats-source-toggle"><input type="checkbox" id="stats-nuvio-toggle"${included ? " checked" : ""}><span>${esc(t("Inclure l’historique {name}", { name: brand }))}</span></label></div></article>`;
 }
 
 function card(service, data) {
   const connected = data.connections[service],
     configured = data.configured[service];
-  return `<article class="panel connection-card"><img class="connection-logo" src="/${service === "trakt" ? "trakt.png" : "simkl.webp"}" alt="Logo ${labels[service]}"><div><h3>${labels[service]}</h3>${connected.connected ? `<p class="connection-ok">● ${esc(t("Associé"))}</p><p class="muted">${esc(t("Dernière synchronisation :"))} ${formatDate(connected.lastSync)}</p>${connected.lastError ? `<p class="error">${esc(connected.lastError)}</p>` : ""}<button data-disconnect="${service}">${esc(t("Dissocier"))}</button>` : configured ? `<p class="muted">${esc(t("Importe l’historique de visionnage dans les statistiques de ce profil."))}</p><button class="primary" data-connect="${service}">${esc(t("Associer le compte"))}</button>` : `<p class="muted">${esc(t("Ajoute les identifiants de l’application {service} dans le menu Paramètres.", { service: labels[service] }))}</p><button disabled>${esc(t("Configuration requise"))}</button>`}</div></article>`;
+  // Simkl: an Auth V1 link must be re-associated (Auth V2) before V1 is
+  // retired; a V2 link whose refresh was refused must be re-associated too.
+  const simklNote = service !== "simkl" || !connected.connected
+    ? ""
+    : connected.version === 1
+      ? `<p class="simkl-v1-badge">${esc(t("Auth V1 · à migrer avant avril 2027"))}</p>${data.simklV2Configured ? `<button class="primary" data-connect="simkl">${esc(t("Passer en Auth V2"))}</button> ` : `<p class="muted">${esc(t("Configure l’application Simkl Auth V2 dans Paramètres pour migrer."))}</p>`}`
+      : connected.needsReauth
+        ? `<button class="primary" data-connect="simkl">${esc(t("Ré-associer Simkl"))}</button> `
+        : "";
+  const scrobNote = service === "scrob" && connected.connected && connected.needsReauth
+    ? `<button class="primary" data-connect="scrob">${esc(t("Mettre à jour la clé"))}</button> `
+    : "";
+  const scrobHost = service === "scrob" && connected.url ? ` · ${(() => { try { return new URL(connected.url).host; } catch { return ""; } })()}` : "";
+  return `<article class="panel connection-card"><img class="connection-logo" src="${LOGOS[service]}" alt="Logo ${labels[service]}"><div><h3>${labels[service]}</h3>${connected.connected ? `<p class="connection-ok">● ${esc(t("Associé"))}${service === "simkl" && connected.version === 2 ? " · Auth V2" : ""}${esc(scrobHost)}</p><p class="muted">${esc(t("Dernière synchronisation :"))} ${formatDate(connected.lastSync)}</p>${connected.lastError ? `<p class="error">${esc(connected.lastError)}</p>` : ""}${simklNote}${scrobNote}<button data-disconnect="${service}">${esc(t("Dissocier"))}</button>` : configured ? `<p class="muted">${esc(t("Importe l’historique de visionnage dans les statistiques de ce profil."))}</p><button class="primary" data-connect="${service}">${esc(t("Associer le compte"))}</button>` : `<p class="muted">${esc(t("Ajoute les identifiants de l’application {service} dans le menu Paramètres.", { service: labels[service] }))}</p><button disabled>${esc(t("Configuration requise"))}</button>`}</div></article>`;
 }

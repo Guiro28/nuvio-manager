@@ -296,6 +296,13 @@ test("appairage, catalogue, aperçu, copie protégée, sauvegarde et erreurs par
   assert.match(unreadable.data.error, /Impossible de lire le manifest de la nouvelle URL/);
   assert.equal(JSON.stringify(addonRows), before);
   assert.equal((await call("state")).data.library.find((item) => item.id === lib.data.id).url, lib.data.url);
+  // Scrob: address and key are checked before anything is saved.
+  assert.equal((await call("connections/scrob", { accountId: "test-user", profileId: 1, url: "pas une url", apiKey: "k" })).status, 400);
+  assert.equal((await call("connections/scrob", { accountId: "test-user", profileId: 1, url: "http://127.0.0.1:9", apiKey: "" })).status, 400);
+  const unreachable = await call("connections/scrob", { accountId: "test-user", profileId: 1, url: "http://127.0.0.1:9", apiKey: "k" });
+  assert.equal(unreachable.status, 502);
+  assert.equal(unreachable.data.error, "Serveur Scrob injoignable");
+  assert.equal((await call("connections?accountId=test-user&profileId=1")).data.connections.scrob.connected, false);
   // Health: an explicit check reports an unreachable manifest right away.
   assert.equal((await call("library/health/check", { id: "unknown" })).status, 404);
   const checked = await call("library/health/check", { id: lib.data.id });
@@ -388,7 +395,9 @@ test("appairage, catalogue, aperçu, copie protégée, sauvegarde et erreurs par
   // Panel settings never expose stored secrets and require reauthentication.
   assert.equal((await call('settings')).data.username, 'admin');
   assert.equal((await call('settings/tmdb',{key:'tmdb-test-secret'})).status,200);
-  assert.equal((await call('settings/trackers',{traktClientId:'trakt-client',traktClientSecret:'trakt-secret',simklClientId:'simkl-client'})).status,200);
+  // Simkl: no new Auth V1 setup; the V2 field is checked with Simkl, so it stays empty here.
+  assert.equal((await call('settings/trackers',{traktClientId:'trakt-client',traktClientSecret:'trakt-secret',simklClientId:'',simklV1ClientId:'simkl-v1'})).status,400);
+  assert.equal((await call('settings/trackers',{traktClientId:'trakt-client',traktClientSecret:'trakt-secret',simklClientId:''})).status,200);
   assert.equal((await call('settings')).data.addonHealth.intervalMinutes,15);
   assert.equal((await call('settings/addon-health',{intervalMinutes:3})).status,400);
   assert.equal((await call('settings/addon-health',{intervalMinutes:20})).status,200);
@@ -415,7 +424,10 @@ test("appairage, catalogue, aperçu, copie protégée, sauvegarde et erreurs par
   assert.equal(panelSettings.data.externalProxy.display,'socks5://proxy.example:1080');
   assert.equal(panelSettings.data.trackers.trakt.configured,true);
   assert.equal(panelSettings.data.trackers.trakt.clientId,'trakt-client');
-  assert.equal(panelSettings.data.trackers.simkl.clientId,'simkl-client');
+  assert.equal(panelSettings.data.trackers.simkl.clientId,'');
+  assert.equal(panelSettings.data.trackers.simkl.legacy.configured,false);
+  assert.equal((await call('state')).data.notices.simklV1,null); // nothing on Auth V1: no banner
+  assert.equal((await call('notices/dismiss',{id:'other'})).status,400);
   assert.equal(JSON.stringify(panelSettings.data).includes('trakt-secret'),false);
   assert.equal(JSON.stringify(panelSettings.data).includes('tmdb-test-secret'),false);
   assert.equal(JSON.stringify(panelSettings.data).includes('proxy-secret'),false);

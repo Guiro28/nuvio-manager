@@ -26,7 +26,7 @@ const relativeDate = (value) => {
   return new Intl.RelativeTimeFormat(getLang(), { numeric: "auto" }).format(Math.round(elapsed / size), unit);
 };
 const sourceLabel = (source) =>
-  ({ nuvio: "Nuvio", tuvora: "Tuvora", trakt: "Trakt", simkl: "Simkl" })[source] || source;
+  ({ nuvio: "Nuvio", tuvora: "Tuvora", trakt: "Trakt", simkl: "Simkl", scrob: "Scrob" })[source] || source;
 const playbackTime = (milliseconds) => {
   const totalSeconds = Math.max(0, Math.round(Number(milliseconds || 0) / 1000));
   const hours = Math.floor(totalSeconds / 3600);
@@ -427,6 +427,7 @@ export async function renderStatistics(container, { api, run, openDialog }) {
     tuvora: "/assets/tuvora_logo.svg",
     trakt: "/trakt.png",
     simkl: "/simkl.webp",
+    scrob: "/scrob.png",
   })[source] || "";
   const sourceCard = (sources) => {
     const first = sources[0], firstLogo = sourceLogo(first?.source);

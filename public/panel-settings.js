@@ -36,9 +36,11 @@ const browserTimeZone = () => {
   }
 };
 
-export async function renderPanelSettings(container, { api, run, toast, onSaved }) {
+export async function renderPanelSettings(container, { api, run, toast, onSaved, tab }) {
+  if (tab) settingsTab = tab;
   const config = await api("settings");
   const proxies = config.proxies || [];
+  const simklLegacy = config.trackers?.simkl?.legacy || { configured: false, clientId: "", profiles: 0 };
   const history = config.history || { enabled: true, intervalMinutes: 30, lastFullSync: 0 };
   const addonHealth = config.addonHealth || { intervalMinutes: 15 };
   const discord = config.discord || { configured: false, events: {}, summaryHour: 20, timeZone: "" };
@@ -109,9 +111,19 @@ export async function renderPanelSettings(container, { api, run, toast, onSaved 
         <p class="muted">${t("Crée une application depuis {link}. L’association des profils utilise ensuite le code affiché par Trakt.", { link: `<a href="https://trakt.tv/oauth/applications" target="_blank" rel="noopener noreferrer">${esc(t("les applications API Trakt"))}</a>` })}</p>
         <label>Client ID<input name="traktClientId" value="${esc(config.trackers?.trakt?.clientId)}" autocomplete="off" maxlength="4096"></label>
         <label>Client Secret<input name="traktClientSecret" type="password" autocomplete="off" maxlength="4096" placeholder="${config.trackers?.trakt?.configured ? esc(t("Secret déjà enregistré — laisser vide pour le conserver")) : esc(t("Client Secret Trakt"))}"></label>
-        <h3>${esc(t("Application Simkl"))}</h3>
-        <p class="muted">${t("Crée une application dans {link} et utilise {code} comme URI de redirection.", { link: `<a href="https://simkl.com/settings/developer/new/" target="_blank" rel="noopener noreferrer">${esc(t("les réglages développeur Simkl"))}</a>`, code: "<code>urn:ietf:wg:oauth:2.0:oob</code>" })}</p>
-        <label>${esc(t("Client ID / clé API"))}<input name="simklClientId" value="${esc(config.trackers?.simkl?.clientId)}" autocomplete="off" maxlength="4096"></label>
+        <h3>${esc(t("Application Simkl · Auth V2"))}</h3>
+        <p class="muted">${t("Crée une application dans {link} en choisissant le type {type} (ni secret ni adresse de retour). Le manager vérifie auprès de Simkl qu’il s’agit bien d’une application Auth V2.", { link: `<a href="https://simkl.com/settings/developer/" target="_blank" rel="noopener noreferrer">${esc(t("les réglages développeur Simkl"))}</a>`, type: "<strong>TV, devices &amp; command line</strong>" })}</p>
+        <label>${esc(t("Client ID (Auth V2)"))}<input name="simklClientId" value="${esc(config.trackers?.simkl?.clientId)}" autocomplete="off" maxlength="4096"></label>
+        <div class="simkl-v1">
+          <div class="simkl-v1-warning" role="note">
+            <strong>⚠ ${esc(t("Simkl Auth V1 va s’arrêter"))}</strong>
+            <p>${esc(t("Simkl retire l’Auth V1 vers avril 2027 : les profils encore associés en V1 ne se synchroniseront plus. Configure l’application Auth V2 ci-dessus, puis ré-associe Simkl sur chaque profil."))}</p>
+            ${simklLegacy.profiles ? `<p><strong>${esc(t("{n} profil(s) encore en Auth V1.", { n: simklLegacy.profiles }))}</strong></p>` : ""}
+          </div>
+          <h3>${esc(t("Application Simkl · Auth V1 (obsolète)"))}</h3>
+          <label>${esc(t("Client ID (Auth V1)"))}<input name="simklV1ClientId" value="${esc(simklLegacy.clientId)}" autocomplete="off" maxlength="4096" ${simklLegacy.configured ? "" : "disabled"}></label>
+          ${simklLegacy.configured ? "" : `<p class="muted">${esc(t("Simkl n’accepte plus de nouvelle application Auth V1 : utilise l’Auth V2."))}</p>`}
+        </div>
         <button class="primary">${esc(t("Enregistrer les applications"))}</button>
         <p class="muted">${esc(t("Associe ensuite Trakt ou Simkl depuis l’onglet dédié de chaque profil."))}</p>
       </form>
