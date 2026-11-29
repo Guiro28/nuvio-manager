@@ -40,7 +40,7 @@ Dashboard auto-hébergé pour gérer plusieurs comptes et profils [Nuvio](https:
   <tr>
     <td width="50%" valign="middle">
       <a href="docs/screenshots/profil-sources-suivi.png"><img src="docs/screenshots/profil-sources-suivi.png" alt="Sources de suivi du profil"></a>
-      <br><sub><b>Sources de suivi</b> — Trakt et Simkl associés par profil, historique Nuvio inclus ou non dans les statistiques.</sub>
+      <br><sub><b>Sources de suivi</b> — Trakt, Simkl ou Scrob par profil, historique Nuvio inclus ou non dans les statistiques.</sub>
     </td>
     <td width="50%" valign="top" align="center">
       <a href="docs/screenshots/catalogues-apercu.jpg"><img src="docs/screenshots/catalogues-apercu.jpg" alt="Aperçu des catalogues d’accueil" width="45%"></a>
@@ -56,20 +56,30 @@ Dashboard auto-hébergé pour gérer plusieurs comptes et profils [Nuvio](https:
 - Plusieurs comptes **Nuvio** et **Tuvora**, chacun avec plusieurs profils.
 - Connexion Nuvio par appairage TV (code), Tuvora par e-mail + mot de passe. **Le mot de passe n’est jamais stocké.**
 - Identité de profil : nom, couleur, avatar (galerie Nuvio ou Xperience), héritage des addons/plugins du profil principal.
+- Onglet **Appareils** : appareils connectés au compte Nuvio (application, plateforme, version, première connexion, dernière activité).
+- Les comptes Nuvio peuvent se connecter au dashboard pour gérer leurs propres profils ; un compte peut être promu administrateur.
 - Interface multilingue : français, anglais, espagnol, allemand, italien.
 
 ### Réglages & contenu
 
 - Réglages **TV** et **Mobile** par profil.
-- **Catalogues d’accueil** : ordre d’affichage, activation, titres personnalisés.
+- **Catalogues d’accueil** : ordre d’affichage, activation, titres personnalisés, aperçu des affiches.
 - **Collections** : création et édition complète (dossiers, sources Addon / TMDB / Trakt), à l’image du dashboard officiel.
-- **Bibliothèque d’addons** avec attribution par profil.
+
+### Bibliothèque d’addons
+
+- Bibliothèque centrale : chaque addon avec son logo, les profils qui l’utilisent et leur mode de proxy.
+- Attribution à un ou plusieurs profils d’un coup, changement du mode de proxy profil par profil.
+- **Configurer** (comme dans Stremio) : ouvre la page de configuration de l’addon, puis met à jour la nouvelle URL sur les profils sans proxy ; les profils en proxy gardent leur lien.
+- Supprimer un addon de la bibliothèque le retire de **tous les profils** (plusieurs essais par profil, rien n’est supprimé si un profil échoue).
+- **Santé des addons** : le manifest de chaque addon est vérifié régulièrement (depuis le serveur et via le proxy externe), avec l’état « En ligne » / « Injoignable depuis… », la disponibilité sur 7 jours, la version et les mises à jour détectées.
 
 ### Proxy d’addons intégré
 
-- Relais **direct** (interne) ou via **proxy externe** HTTP, HTTPS, SOCKS4 ou SOCKS5 : plusieurs proxys peuvent être enregistrés dans **Paramètres > Proxy externe**, en choisissant celui qui est utilisé.
-- **URL de relais uniques par profil et révocables** : supprimer un compte ou retirer un addon coupe immédiatement le lien ; le clonage régénère des URL propres au profil cible.
-- Compteurs de bande passante (interne / externe).
+- Relais **interne** (IP du serveur) ou via **proxy externe** HTTP, HTTPS, SOCKS4 ou SOCKS5 : plusieurs proxys peuvent être enregistrés, en choisissant celui qui est utilisé.
+- **URL de relais uniques par profil et révocables** (`/relay/interne/…`, `/relay/externe/…`) : supprimer un compte ou retirer un addon coupe immédiatement le lien ; le clonage régénère des URL propres au profil cible.
+- **Lectures en cours** en direct : titre, épisode, release, débit, position et logo de l’addon, à partir du relais et des informations envoyées par Nuvio.
+- Compteurs de bande passante (interne / externe) et addons les plus utilisés.
 
 ### Clonage de profils
 
@@ -78,9 +88,16 @@ Dashboard auto-hébergé pour gérer plusieurs comptes et profils [Nuvio](https:
 
 ### Suivi & statistiques
 
-- Connexion facultative à **Trakt** et **Simkl** ; exclusion possible de l’historique Nuvio par profil.
-- Historique, progression et bibliothèque par profil.
+- Sources de suivi par profil, **en lecture seule** : **Trakt**, **Simkl** (Auth V2) et **[Scrob](https://github.com/ellite/scrob)** (serveur auto-hébergé). Le manager n’écrit jamais dans l’historique des services.
+- Historique Nuvio / Tuvora inclus ou non dans les statistiques, profil par profil (utile pour éviter de compter deux fois une lecture déjà importée par Scrob).
+- Historique, progression et bibliothèque par profil, conservés dans une copie locale synchronisée en arrière-plan : statistiques et historique s’affichent instantanément.
 - **Statistiques** avec activité quotidienne cliquable (détail par jour : profils et contenus vus, fiches films/séries) et enrichissement **TMDB** (titres localisés, synopsis, affiches).
+
+### Notifications Discord
+
+- Alertes dans un salon Discord via un webhook, chacune activable dans les paramètres : addon injoignable / de nouveau en ligne / mis à jour, proxy externe injoignable, lectures en échec au relais, nouvel appareil sur un compte, compte à reconnecter, synchronisation en échec, sauvegarde automatique échouée, connexions échouées répétées au manager, démarrage ou mise à jour du manager.
+- **Résumé quotidien** à l’heure choisie : titres regardés, profils les plus actifs, bande passante, addons à surveiller.
+- Messages illustrés (logo de l’addon, de Nuvio ou du manager), sans spam : pannes confirmées avant alerte, délais minimum entre deux alertes.
 
 ### Spécifique Tuvora
 
@@ -89,14 +106,18 @@ Dashboard auto-hébergé pour gérer plusieurs comptes et profils [Nuvio](https:
 
 ### Sauvegardes & données
 
-- **Sauvegardes chiffrées** du compte avec restauration (et repli automatique si l’API refuse la restauration).
+- **Sauvegardes chiffrées** créées automatiquement avant chaque modification (15 conservées par profil) ou à la demande.
+- **Restauration par profil** : tout ou partie (identité, addons, plugins, réglages TV / Mobile, catalogues, collections), ou le compte entier.
+- Sauvegardes Tuvora construites par le manager (Tuvora n’en propose pas).
 - Toutes les données locales (comptes, sessions, réglages, sauvegardes) sont **chiffrées au repos**.
 
 ### Interface & exploitation
 
 - Tableau de bord d’accueil : mémoire, processeur, disponibilité, bande passante et état réseau/proxy.
+- Paramètres rangés par onglets : Général, Services, Proxy, Notifications, Accès et sécurité.
 - Thème sombre et clair.
 - Version du manager affichée dans la barre latérale (clic vers le commit) et liens Discord et GitHub.
+- Journaux structurés (`LOG_LEVEL`, `LOG_FORMAT`), secrets masqués.
 - Images Docker multi-architecture (AMD64 / ARM64).
 
 ## Installation avec Docker
@@ -134,6 +155,30 @@ Au premier démarrage, l’administrateur peut être créé de deux façons :
 - **Sinon, à la première ouverture**, le dashboard demande le nom d’utilisateur, le mot de passe de l’administrateur et l’adresse publique. (Il n’y a plus de code de configuration.)
 
 Le mot de passe de l’administrateur n’est jamais stocké en clair.
+
+## Configuration
+
+Tout se règle depuis **Paramètres**.
+
+### Sources de suivi (onglet Services, puis l’onglet « Sources de suivi » de chaque profil)
+
+- **Trakt** : crée une application sur [trakt.tv/oauth/applications](https://trakt.tv/oauth/applications), avec `urn:ietf:wg:oauth:2.0:oob` comme URI de redirection, puis colle son Client ID et son Client Secret. Chaque profil s’associe ensuite avec un code affiché par Trakt.
+- **Simkl (Auth V2)** : crée une application sur [simkl.com/settings/developer](https://simkl.com/settings/developer/) en choisissant le type **TV, devices & command line** (ni secret ni adresse de retour), puis colle son Client ID : le manager vérifie auprès de Simkl qu’il s’agit bien d’une application Auth V2. Chaque profil s’associe avec un code à saisir sur simkl.com/pin.
+  > L’Auth V1 de Simkl doit s’arrêter vers avril 2027. Les instances déjà configurées en V1 continuent de fonctionner ; chaque profil peut passer en V2 avec le bouton « Passer en Auth V2 ». Les nouvelles configurations sont obligatoirement en V2.
+- **Scrob** : aucune application à créer. Sur la carte Scrob du profil, indique l’adresse du serveur Scrob et la clé d’API de l’utilisateur (dans Scrob : Connections › API Key). Les adresses locales ou privées sont réservées aux administrateurs du manager.
+- **TMDB** (facultatif, recommandé) : une clé API ou un jeton de lecture TMDB enrichit les statistiques (affiches, titres localisés) et relie les séries importées de Scrob aux autres sources.
+
+### Notifications (onglet Notifications)
+
+Dans Discord : paramètres du salon › Intégrations › Webhooks › Nouveau webhook, puis copie son URL et colle-la dans le manager. « Envoyer un test » vérifie le rendu ; chaque alerte se coche ou se décoche, et l’heure du résumé quotidien se choisit dans ton fuseau horaire.
+
+### Proxy externe (onglet Proxy)
+
+Ajoute un ou plusieurs proxys HTTP(S) ou SOCKS (identifiants acceptés dans l’URL, chiffrés sur le serveur), teste-les, puis choisis celui qu’utilisent les addons en mode « Proxy externe ». Dans Docker, `127.0.0.1` désigne le conteneur du manager : utilise le nom du service ou l’adresse de la machine.
+
+### Vérification des addons (onglet Général)
+
+L’intervalle de vérification de la santé des addons est réglable (15 minutes par défaut, entre 5 et 1440).
 
 ## Reverse proxy
 
